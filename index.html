@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Dryey-Dryey</title>
+  <style>
+    html {
+      color-scheme: light dark;
+    }
+  </style>
+</head>
+<body>
+  <h1>The Dryey-Dryey</h1>
+  <p>Tool for working out tumble-dryer delay-finish times</p>
+  <hr/>
+  <table>
+    <tbody>
+      <tr><th scope="row"><label for="cycle-start-time">Cycle Start Time:</label></th><td><input id="cycle-start-time" name="cycle-start-time" type="time" min="00:00" max="23:59" required /></td></tr>
+      <tr><th scope="row"><label for="cycle-duration">Cycle Duration:</label></th><td><input id="cycle-duration" name="cycle-duration" type="time" min="00:01" max="23:59" required /></td></tr>
+      <tr><th scope="row"><label for="delay-starts-after">Put On After:</label></th><td><input id="delay-starts-after" name="delay-starts-after" type="time" min="00:00" max="23:59" required /></td></tr>
+    </tbody>
+  </table>
+  <hr/>
+  <table>
+    <tbody>
+      <tr><th scope="row"><label for="delay-starts-at">Put On at This Time:</label></th><td><output id="delay-starts-at" name="delay-starts-at" for="cycle-start-time cycle-duration delay-starts-after" /></td></tr>
+      <tr><th scope="row"><label for="finish-by">Delay Finish By:</label></th><td><output id="finish-by" name="finish-by" for="cycle-start-time cycle-duration delay-starts-after" /></td></tr>
+    </tbody>
+  </table>
+  <hr/>
+  <script>
+    const inputCycleStartTime = document.getElementById("cycle-start-time");
+    const inputCycleDuration = document.getElementById("cycle-duration");
+    const inputDelayStartsAfter = document.getElementById("delay-starts-after");
+
+    const outputDelayStartsAt = document.getElementById("delay-starts-at");
+    const outputFinishBy = document.getElementById("finish-by");
+
+    function recalculateOutputs() {
+      // guard against not all inputs being ready yet
+      if (!inputCycleStartTime.checkValidity() || !inputCycleDuration.checkValidity() || !inputDelayStartsAfter.checkValidity()) {
+        console.warn("Not all inputs ready yet");
+        return;
+      }
+      //// convert in base inputs from raw into typed objects
+      const cycleStartTime = Temporal.PlainTime.from(inputCycleStartTime.value);
+      const cycleDuration = Temporal.PlainTime.from(inputCycleDuration.value).since("00:00");
+      const delayStartsAfter = Temporal.PlainTime.from(inputDelayStartsAfter.value);
+      ////
+      // actual cycle durations need to round up to the nearest hour
+      const roundedCycleDuration = cycleDuration.round({smallestUnit: "hours", roundingMode: "ceil"});
+      // console.log(`roundedCycleDuration: ${roundedCycleDuration}`);
+      // if cycle start time is before delay start time, it must be the following morning
+      const startFollowingMorning = (Temporal.PlainTime.compare(cycleStartTime, delayStartsAfter) === -1);
+      // console.log(`startFollowingMorning: ${startFollowingMorning}`);
+      // NOTE: These calculations have been checked against dates including DST transitions and the arithmetic is sound.
+      //       The only edge-case is when the clocks go backwards: in those cases, it's not possible to specify which of the hours that occurs twice is the one
+      //       that the delay should start after. Consequently, these calculations always assume the first occurrence of that repeated hour.
+      //       I don't like staying up that late so I'm fine with this limitation.
+      const cycleStartDateTime = Temporal.Now.plainDateISO().add({days: (startFollowingMorning ? 1 : 0)}).toZonedDateTime({plainTime: cycleStartTime, timeZone: Temporal.Now.timeZoneId()});
+      // console.log(`cycleStartDateTime: ${cycleStartDateTime}`);
+      const cycleEndDateTime = cycleStartDateTime.add(cycleDuration);
+      // console.log(`cycleEndDateTime: ${cycleEndDateTime}`);
+      // NOTE: without respecting user's delay start time
+      const shortestDelayStartDateTime = cycleEndDateTime.subtract(roundedCycleDuration);
+      // console.log(`shortestDelayStartDateTime: ${shortestDelayStartDateTime}`);
+      // now work out a longer delay time that is closer to the "delay starts after" time
+      const delayStartsAfterDateTime = Temporal.Now.plainDateISO().toZonedDateTime({plainTime: delayStartsAfter, timeZone: Temporal.Now.timeZoneId()});
+      // console.log(`delayStartsAfterDateTime: ${delayStartsAfterDateTime}`);
+      // calculate how many hours we need to extend the delay by, without it starting before "delay starts after" time
+      const timeSpare = delayStartsAfterDateTime.until(shortestDelayStartDateTime);
+      // console.log(`timeSpare: ${timeSpare}`);
+      //// finally, advance forward our delay start time and duration by this amount
+      if (timeSpare.sign === -1) { // if delay not long enough, just start at the cycle start time --we were too late for any hours' delays
+        outputDelayStartsAt.value = cycleStartDateTime.toPlainTime().toString({smallestUnit: "minute"});
+        outputFinishBy.value = "NO DELAY";
+      } else {
+        const hoursSpare = timeSpare.round({smallestUnit: "hours", roundingMode: "trunc"});
+        // console.log(`hoursSpare: ${hoursSpare}`);
+        const delayStartDateTime = shortestDelayStartDateTime.subtract(hoursSpare);
+        const delayDuration = roundedCycleDuration.add(hoursSpare);
+        outputDelayStartsAt.value = delayStartDateTime.toPlainTime().toString({smallestUnit: "minute"});
+        outputFinishBy.value = delayDuration.toLocaleString();
+      }
+      ////
+    }
+
+    for (const input of [inputCycleStartTime, inputCycleDuration, inputDelayStartsAfter]) {
+      input.addEventListener("input", recalculateOutputs);
+    }
+
+    recalculateOutputs();
+  </script>
+</body>
+</html>
